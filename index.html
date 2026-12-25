@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frasi a distanza</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,900;1,9..144,400&family=DM+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#1b1464;--ink:#17132b;--paper:#fff8ea;--hot:#ff4f6d;--sun:#ffc83d;--line:#17132b}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;color:var(--ink);font:16px/1.5 "DM Sans",system-ui,sans-serif;background:var(--bg) radial-gradient(rgba(255,255,255,.12) 1px,transparent 1.5px) 0 0/18px 18px}
+main{max-width:660px;margin:auto;padding:28px 14px 70px}
+h1{font:900 clamp(2.6rem,13vw,4.6rem)/.95 Fraunces,Georgia,serif;color:var(--paper);margin:0 0 26px;letter-spacing:-.02em}
+h1 em{display:block;font-style:italic;font-weight:400;color:var(--sun);padding-left:1.1em}
+section{background:var(--paper);border:2px solid var(--line);border-radius:18px;box-shadow:6px 6px 0 var(--hot);padding:16px;margin-bottom:22px}
+textarea,input[type=number],select,button,.file{font:inherit;color:var(--ink);background:#fff;border:2px solid var(--line);border-radius:10px;padding:8px 14px}
+textarea{width:100%;min-height:110px;resize:vertical}
+button,.file{cursor:pointer;display:inline-block;font-weight:600;box-shadow:3px 3px 0 var(--line)}
+button:active,.file:active{transform:translate(3px,3px);box-shadow:none}
+:focus-visible,.file:focus-within{outline:3px solid #3a86ff;outline-offset:2px}
+button.main{display:block;width:100%;margin-top:14px;background:var(--hot);color:var(--ink);font:900 1.5rem Fraunces,Georgia,serif;padding:12px}
+.file{background:var(--sun)}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0;align-items:center}
+input[type=number]{width:90px}
+ol{padding:0;margin:0;list-style:none}
+li{display:flex;gap:8px;align-items:center;margin-top:8px;padding:6px 8px;border-radius:10px;background:var(--c)}
+li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+li button{padding:2px 10px;box-shadow:none}
+small{opacity:.7}
+.msg{color:var(--sun);font-weight:600}
+.msg:empty{display:none}
+#sheet{padding:26px 20px;box-shadow:6px 6px 0 var(--sun)}
+#out{font:1.25rem/1.9 Fraunces,Georgia,serif}
+.s{background:linear-gradient(transparent 62%,var(--c) 62%);border-radius:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.s:focus{background:var(--c);outline:2px solid var(--line)}
+#out sup{font:600 .7rem "DM Sans",sans-serif;margin-right:2px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Frasi <em>a distanza</em></h1>
+<section>
+
+<textarea id="paste" placeholder="Incolla qui una fonte"></textarea>
+<div class="row">
+  <button id="add">Aggiungi testo</button>
+  <label class="file">Carica file<input id="files" type="file" multiple accept=".txt,.md,.pdf,.epub" hidden></label>
+  <small>txt, PDF, EPUB</small>
+</div>
+<ol id="list"></ol>
+</section>
+<section>
+
+<div class="row">
+  <label>Frasi <input id="num" type="number" min="1" value="10"></label>
+  <select id="mode">
+    <option value="avanti">Avanzando</option>
+    <option value="caso">A caso</option>
+  </select>
+  <label><input id="marks" type="checkbox"> mostra fonte</label>
+</div>
+<button class="main" id="go">Pesca</button>
+</section>
+<p class="msg" id="msg" role="status"></p>
+
+<section id="sheet" hidden>
+  <small>Tocca una frase per modificarla. Se la svuoti sparisce.</small>
+  <div id="out"></div>
+  <div class="row">
+    <button id="copy">Copia</button>
+    <button id="down">Scarica txt</button>
+  </div>
+</section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'frasi-a-distanza';
+let sources = [];
+let result = [];
+let edited = false;
+const COLORS = ['#ffd166','#9ee6c4','#ffb3c1','#b8d4ff','#dcc2ff','#ffbf8a','#c9ee7a','#9fe3f0'];
+const color = i => COLORS[i % COLORS.length];
+
+try {
+  const s = JSON.parse(localStorage.getItem(KEY));
+  if (s) { sources = s.sources; $('num').value = s.num; $('mode').value = s.mode; result = s.result || []; edited = !!s.edited; }
+} catch (e) {}
+
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({sources, num: $('num').value, mode: $('mode').value, result, edited}));
+  } catch (e) {
+    say('Dati troppo grandi per essere salvati: copia il testo prima di chiudere la pagina.');
+  }
+}
+const say = t => $('msg').textContent = t;
+
+/* ---------- divisione in frasi ---------- */
+const ABBR = /(?:^|[\s(«"'’])(?:sig|sigg|sig\.ra|dott|prof|ing|avv|arch|mons|ecc|cfr|pag|pagg|p|pp|cap|vol|fig|n|art|s|ss|v|vv|[A-ZÀ-Ý])\.$/i;
+
+function split(text) {
+  const out = [];
+  const blocks = text.replace(/\r/g, '').replace(/\u00ad/g, '').split(/\n\s*\n/);
+  const seg = window.Intl && Intl.Segmenter ? new Intl.Segmenter('it', {granularity: 'sentence'}) : null;
+  for (const b of blocks) {
+    const t = b.replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    const parts = seg
+      ? [...seg.segment(t)].map(x => x.segment)
+      : t.match(/[^.!?…]+(?:[.!?…]+[»"”)]*\s*|$)/g) || [t];
+    let buf = '';
+    for (const p of parts) {
+      buf += p;
+      if (ABBR.test(buf.trim())) continue;
+      push(out, buf); buf = '';
+    }
+    push(out, buf);
+  }
+  return out;
+}
+function push(out, s) {
+  s = s.trim();
+  if (/\p{L}/u.test(s)) out.push(s);
+}
+
+/* ---------- lettura file ---------- */
+async function readPdf(file) {
+  if (!window.pdfjsLib) throw new Error('lettore PDF non caricato');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const pdf = await pdfjsLib.getDocument({data: await file.arrayBuffer()}).promise;
+  let text = '';
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const c = await (await pdf.getPage(i)).getTextContent();
+    const page = c.items.map(x => x.str + (x.hasEOL ? '\n' : '')).join('')
+      .replace(/^\s*\d+\s*$/gm, '')
+      .replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2');
+    text += page.replace(/\n+/g, ' ') + ' ';
+  }
+  return text;
+}
+
+async function readEpub(file) {
+  if (!window.JSZip) throw new Error('lettore EPUB non caricato');
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const xml = async p => new DOMParser().parseFromString(await zip.file(p).async('string'), 'application/xml');
+  const container = await xml('META-INF/container.xml');
+  const opfPath = container.getElementsByTagName('rootfile')[0].getAttribute('full-path');
+  const opf = await xml(opfPath);
+  const base = opfPath.slice(0, opfPath.lastIndexOf('/') + 1);
+  const items = {};
+  for (const i of opf.getElementsByTagName('item')) items[i.getAttribute('id')] = i.getAttribute('href');
+  let text = '';
+  for (const r of opf.getElementsByTagName('itemref')) {
+    const href = items[r.getAttribute('idref')];
+    if (!href) continue;
+    const entry = zip.file(decodeURIComponent(base + href.split('#')[0]));
+    if (!entry) continue;
+    const doc = new DOMParser().parseFromString(await entry.async('string'), 'text/html');
+    doc.querySelectorAll('script,style,nav,sup').forEach(e => e.remove());
+    doc.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,br,blockquote').forEach(e => e.after('\n\n'));
+    text += doc.body.textContent + '\n\n';
+  }
+  return text;
+}
+
+/* ---------- fonti ---------- */
+function addSource(name, text) {
+  const s = split(text);
+  if (!s.length) return say('Nessuna frase trovata in: ' + name);
+  sources.push({name, s});
+  render(); say(''); save();
+}
+
+function render() {
+  $('list').textContent = '';
+  sources.forEach((src, i) => {
+    const li = document.createElement('li');
+    li.style.setProperty('--c', color(i));
+    const sp = document.createElement('span');
+    sp.textContent = `${i + 1}. ${src.name} (${src.s.length})`;
+    li.append(sp);
+    [['↑', -1], ['↓', 1], ['×', 0]].forEach(([label, d]) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = () => {
+        if (!d) sources.splice(i, 1);
+        else if (sources[i + d]) [sources[i], sources[i + d]] = [sources[i + d], sources[i]];
+        render(); save();
+      };
+      li.append(b);
+    });
+    $('list').append(li);
+  });
+}
+
+$('add').onclick = () => {
+  const t = $('paste').value.trim();
+  if (!t) return;
+  addSource(t.slice(0, 40).replace(/\s+/g, ' '), t);
+  $('paste').value = '';
+};
+
+$('files').onchange = async e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  const errors = [];
+  for (const f of files) {
+    say('Leggo ' + f.name + '…');
+    try {
+      const n = f.name.toLowerCase();
+      const text = n.endsWith('.pdf') ? await readPdf(f) : n.endsWith('.epub') ? await readEpub(f) : await f.text();
+      const before = sources.length;
+      addSource(f.name, text);
+      if (sources.length === before) errors.push(f.name + ' (nessun testo)');
+    } catch (err) {
+      errors.push(`${f.name} (${err.message})`);
+    }
+  }
+  say(errors.length ? 'Non letti: ' + errors.join(', ') : '');
+};
+
+/* ---------- pesca ---------- */
+const rnd = n => Math.floor(Math.random() * n);
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+// k indici su n, mai contigui, distribuiti su tutta la fonte
+function pick(n, k) {
+  const res = [];
+  if (n >= 2 * k) {
+    let prev = -2;
+    for (let i = 0; i < k; i++) {
+      const lo = Math.max(Math.floor(i * n / k), prev + 2);
+      const hi = Math.floor((i + 1) * n / k);
+      prev = lo + rnd(hi - lo);
+      res.push(prev);
+    }
+  } else {
+    const pool = shuffle([...Array(n - k + 1).keys()]).slice(0, k).sort((a, b) => a - b);
+    pool.forEach((v, i) => res.push(v + i));
+  }
+  return res;
+}
+
+$('go').onclick = () => {
+  if (edited && !confirm('Pescando di nuovo perdi le modifiche. Continuo?')) return;
+  const total = parseInt($('num').value, 10);
+  if (!sources.length) return say('Aggiungi almeno una fonte.');
+  if (!(total > 0)) return say('Indica il numero di frasi.');
+
+  // turni: 1, 2, 3… poi da capo; una fonte esaurita viene saltata
+  const max = sources.map(x => Math.ceil(x.s.length / 2));
+  const count = sources.map(() => 0);
+  const order = [];
+  let added = true;
+  while (order.length < total && added) {
+    added = false;
+    for (let i = 0; i < sources.length && order.length < total; i++) {
+      if (count[i] < max[i]) { count[i]++; order.push(i); added = true; }
+    }
+  }
+
+  const queues = sources.map((x, i) => {
+    if (!count[i]) return [];
+    const idx = pick(x.s.length, count[i]);
+    return $('mode').value === 'caso' ? shuffle(idx) : idx;
+  });
+  result = order.map(i => ({i, text: sources[i].s[queues[i].shift()]}));
+
+  edited = false;
+  say(order.length < total ? `Le fonti bastano per ${order.length} frasi non contigue.` : '');
+  show(); save();
+};
+
+function show() {
+  $('out').textContent = '';
+  result.forEach(r => {
+    if ($('marks').checked) {
+      const m = document.createElement('sup');
+      m.textContent = r.i + 1;
+      $('out').append(m);
+    }
+    const s = document.createElement('span');
+    s.className = 's';
+    s.style.setProperty('--c', color(r.i));
+    s.contentEditable = 'true';
+    s.textContent = r.text;
+    s.oninput = () => { r.text = s.textContent; edited = true; save(); };
+    s.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); s.blur(); } };
+    s.onpaste = e => {
+      e.preventDefault();
+      document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\s+/g, ' '));
+    };
+    s.onblur = () => {
+      if (r.text.trim()) return;
+      result = result.filter(x => x !== r);
+      save(); setTimeout(show);
+    };
+    $('out').append(s, ' ');
+  });
+  $('sheet').hidden = !result.length;
+}
+$('marks').onchange = show;
+
+const fullText = () => result.map(r => r.text.trim()).filter(Boolean).join(' ');
+
+$('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(fullText());
+    say('Copiato.');
+  } catch (e) { say('Copia non riuscita: seleziona il testo a mano.'); }
+};
+
+$('down').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([fullText()], {type: 'text/plain;charset=utf-8'}));
+  a.download = 'frasi-a-distanza.txt';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+show();
+render();
+</script>
+</body>
+</html>
